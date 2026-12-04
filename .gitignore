@@ -1,0 +1,8 @@
+target/
+*.log
+app.log
+.idea/
+src/.idea/
+*.iml
+src/*.iml
+.DS_Store
