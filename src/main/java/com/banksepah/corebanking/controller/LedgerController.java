@@ -1,7 +1,7 @@
 package com.banksepah.corebanking.controller;
 
-import com.banksepah.corebanking.domain.LedgerTransaction;
 import com.banksepah.corebanking.dto.TransactionRequest;
+import com.banksepah.corebanking.dto.ledger.LedgerTransactionResponse;
 import com.banksepah.corebanking.service.LedgerService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -15,12 +15,12 @@ public class LedgerController {
     private final LedgerService ledgerService;
 
     @PostMapping("/transactions")
-    public ResponseEntity<LedgerTransaction> postTransaction(@RequestBody TransactionRequest request) {
-        LedgerTransaction transaction = ledgerService.postTransaction(
+    public ResponseEntity<LedgerTransactionResponse> postTransaction(@RequestBody TransactionRequest request) {
+        LedgerTransactionResponse response = ledgerService.postTransaction(
                 request.getReferenceNumber(),
                 request.getDescription(),
                 request.getEntries()
         );
-        return ResponseEntity.ok(transaction);
+        return ResponseEntity.ok(response);
     }
 }
