@@ -25,20 +25,20 @@ public class Loan {
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "account_id", nullable = false)
-    private Account account; // Disbursed to this account
+    private Account account;
 
     @Column(nullable = false, precision = 18, scale = 2)
-    private BigDecimal principalAmount; // مبلغ اصلی وام
+    private BigDecimal principalAmount;
 
     @Column(nullable = false, precision = 5, scale = 2)
-    private BigDecimal interestRate; // نرخ سود سالانه (مثلاً 18.00)
+    private BigDecimal interestRate;
 
     @Column(nullable = false)
-    private Integer termMonths; // مدت بازپرداخت به ماه
+    private Integer termMonths;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
-    private LoanStatus status; // PENDING, ACTIVE, CLOSED, DEFAULTED
+    private LoanStatus status;
 
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;
@@ -53,6 +53,8 @@ public class Loan {
 
     public enum LoanStatus {
         PENDING,
+        APPROVED,
+        REJECTED,
         ACTIVE,
         CLOSED,
         DEFAULTED

@@ -4,9 +4,9 @@ import com.banksepah.corebanking.dto.loan.CreateLoanRequest;
 import com.banksepah.corebanking.dto.loan.LoanInstallmentResponse;
 import com.banksepah.corebanking.dto.loan.LoanResponse;
 import com.banksepah.corebanking.service.LoanService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
-import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -22,6 +22,16 @@ public class LoanController {
     @PostMapping
     public ResponseEntity<LoanResponse> applyLoan(@Valid @RequestBody CreateLoanRequest request) {
         return ResponseEntity.ok(loanService.applyLoan(request));
+    }
+
+    @PatchMapping("/{loanId}/approve")
+    public ResponseEntity<LoanResponse> approveLoan(@PathVariable UUID loanId) {
+        return ResponseEntity.ok(loanService.approveLoan(loanId));
+    }
+
+    @PatchMapping("/{loanId}/reject")
+    public ResponseEntity<LoanResponse> rejectLoan(@PathVariable UUID loanId) {
+        return ResponseEntity.ok(loanService.rejectLoan(loanId));
     }
 
     @PostMapping("/{loanId}/disburse")
