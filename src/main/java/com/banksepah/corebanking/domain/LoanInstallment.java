@@ -43,6 +43,10 @@ public class LoanInstallment {
     @Builder.Default
     private BigDecimal paidAmount = BigDecimal.ZERO;
 
+    @Column(name = "penalty_amount", nullable = false, precision = 18, scale = 2)
+    @Builder.Default
+    private BigDecimal penaltyAmount = BigDecimal.ZERO;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     @Builder.Default
@@ -60,6 +64,9 @@ public class LoanInstallment {
         if (this.paidAmount == null) {
             this.paidAmount = BigDecimal.ZERO;
         }
+        if (this.penaltyAmount == null) {
+            this.penaltyAmount = BigDecimal.ZERO;
+        }
         if (this.status == null) {
             this.status = InstallmentStatus.PENDING;
         }
@@ -67,6 +74,7 @@ public class LoanInstallment {
 
     public enum InstallmentStatus {
         PENDING,
+        PARTIALLY_PAID,
         PAID,
         OVERDUE
     }
