@@ -4,6 +4,7 @@ import com.banksepah.corebanking.domain.Account;
 import com.banksepah.corebanking.domain.Customer;
 import com.banksepah.corebanking.domain.Loan;
 import com.banksepah.corebanking.domain.LoanInstallment;
+import com.banksepah.corebanking.domain.LoanRiskAssessment.SystemRecommendation;
 import com.banksepah.corebanking.dto.loan.CreateLoanRequest;
 import com.banksepah.corebanking.dto.loan.LoanInstallmentResponse;
 import com.banksepah.corebanking.dto.loan.LoanResponse;
@@ -11,6 +12,7 @@ import com.banksepah.corebanking.repository.AccountRepository;
 import com.banksepah.corebanking.repository.CustomerRepository;
 import com.banksepah.corebanking.repository.LoanInstallmentRepository;
 import com.banksepah.corebanking.repository.LoanRepository;
+import com.banksepah.corebanking.repository.LoanRiskAssessmentRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,6 +33,7 @@ public class LoanService {
     private final LoanInstallmentRepository installmentRepository;
     private final CustomerRepository customerRepository;
     private final AccountRepository accountRepository;
+    private final LoanRiskAssessmentRepository riskAssessmentRepository;
 
     @Transactional
     public LoanResponse applyLoan(CreateLoanRequest request) {
@@ -62,24 +65,51 @@ public class LoanService {
     }
 
     @Transactional
-    public LoanResponse disburseLoan(UUID loanId) {
-        Loan loan = loanRepository.findById(loanId)
-                .orElseThrow(() -> new IllegalArgumentException("Loan not found with id: " + loanId));
+    public LoanResponse approveLoan(UUID loanId) {
+        Loan loan = getLoanForUpdate(loanId);
+        requireStatus(loan, Loan.LoanStatus.PENDING);
 
-        if (loan.getStatus() != Loan.LoanStatus.PENDING) {
-            throw new IllegalStateException("Loan cannot be disbursed in status: " + loan.getStatus());
+        var assessment = riskAssessmentRepository
+                .findFirstByLoanIdOrderByCreatedAtDesc(loanId)
+                .orElseThrow(() -> new IllegalStateException(
+                        "Loan requires a credit risk assessment before approval: " + loanId));
+
+        if (assessment.getSystemRecommendation() == SystemRecommendation.REJECT) {
+            throw new IllegalStateException(
+                    "Latest risk assessment recommends rejection: " + loanId);
         }
 
-        // 1. Calculate & Generate Amortization Schedule
-        List<LoanInstallment> installments = generateInstallmentSchedule(loan);
-        installmentRepository.saveAll(installments);
+        loan.setStatus(Loan.LoanStatus.APPROVED);
+        return LoanResponse.fromEntity(loanRepository.save(loan));
+    }
 
-        // 2. Deposit principal into customer's account
-        Account account = loan.getAccount();
+    @Transactional
+    public LoanResponse rejectLoan(UUID loanId) {
+        Loan loan = getLoanForUpdate(loanId);
+        requireStatus(loan, Loan.LoanStatus.PENDING);
+
+        loan.setStatus(Loan.LoanStatus.REJECTED);
+        return LoanResponse.fromEntity(loanRepository.save(loan));
+    }
+
+    @Transactional
+    public LoanResponse disburseLoan(UUID loanId) {
+        Loan loan = getLoanForUpdate(loanId);
+        requireStatus(loan, Loan.LoanStatus.APPROVED);
+
+        UUID accountId = loan.getAccount().getId();
+        Account account = accountRepository.findByIdForUpdate(accountId)
+                .orElseThrow(() -> new IllegalStateException("Loan account not found: " + accountId));
+
+        if (account.getStatus() != Account.AccountStatus.ACTIVE) {
+            throw new IllegalStateException("Loan account must be ACTIVE: " + accountId);
+        }
+
+        installmentRepository.saveAll(generateInstallmentSchedule(loan));
+
         account.setBalance(account.getBalance().add(loan.getPrincipalAmount()));
         accountRepository.save(account);
 
-        // 3. Mark Loan as ACTIVE
         loan.setStatus(Loan.LoanStatus.ACTIVE);
         Loan updated = loanRepository.save(loan);
 
@@ -102,18 +132,28 @@ public class LoanService {
                 .toList();
     }
 
+    private Loan getLoanForUpdate(UUID loanId) {
+        return loanRepository.findByIdForUpdate(loanId)
+                .orElseThrow(() -> new IllegalArgumentException("Loan not found with id: " + loanId));
+    }
+
+    private void requireStatus(Loan loan, Loan.LoanStatus expectedStatus) {
+        if (loan.getStatus() != expectedStatus) {
+            throw new IllegalStateException("Expected loan status " + expectedStatus
+                    + " but was " + loan.getStatus() + " for loan: " + loan.getId());
+        }
+    }
+
     private List<LoanInstallment> generateInstallmentSchedule(Loan loan) {
         BigDecimal principal = loan.getPrincipalAmount();
         BigDecimal annualRate = loan.getInterestRate();
         int termMonths = loan.getTermMonths();
 
-        // Monthly interest rate = (annualRate / 100) / 12
         MathContext mc = MathContext.DECIMAL128;
         BigDecimal monthlyRate = annualRate
                 .divide(BigDecimal.valueOf(100), mc)
                 .divide(BigDecimal.valueOf(12), mc);
 
-        // EMI = P * [r * (1 + r)^n] / [(1 + r)^n - 1]
         BigDecimal emi;
         if (monthlyRate.compareTo(BigDecimal.ZERO) == 0) {
             emi = principal.divide(BigDecimal.valueOf(termMonths), 2, RoundingMode.HALF_EVEN);
@@ -133,7 +173,6 @@ public class LoanService {
             BigDecimal principalPortion;
 
             if (i == termMonths) {
-                // Last installment: assign exact remaining balance to prevent rounding residuals
                 principalPortion = remainingPrincipal;
             } else {
                 principalPortion = emi.subtract(interestPortion).setScale(2, RoundingMode.HALF_EVEN);
