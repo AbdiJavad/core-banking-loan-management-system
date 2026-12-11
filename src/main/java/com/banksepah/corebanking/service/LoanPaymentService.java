@@ -35,7 +35,7 @@ public class LoanPaymentService {
         Loan loan = loanRepository.findByIdForUpdate(loanId)
                 .orElseThrow(() -> new IllegalArgumentException("Loan not found with id: " + loanId));
 
-        if (loan.getStatus() != Loan.LoanStatus.ACTIVE) {
+        if (loan.getStatus() != Loan.LoanStatus.ACTIVE && loan.getStatus() != Loan.LoanStatus.DEFAULTED) {
             throw new IllegalStateException("Loan is not ACTIVE for repayment. Current status: " + loan.getStatus());
         }
 
