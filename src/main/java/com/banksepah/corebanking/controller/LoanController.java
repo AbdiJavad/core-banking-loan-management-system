@@ -1,6 +1,8 @@
 package com.banksepah.corebanking.controller;
 
 import com.banksepah.corebanking.dto.loan.CreateLoanRequest;
+import com.banksepah.corebanking.dto.loan.LoanApprovalDecisionRequest;
+import com.banksepah.corebanking.dto.loan.LoanApprovalDecisionResponse;
 import com.banksepah.corebanking.dto.loan.LoanInstallmentResponse;
 import com.banksepah.corebanking.dto.loan.LoanResponse;
 import com.banksepah.corebanking.service.LoanService;
@@ -25,13 +27,22 @@ public class LoanController {
     }
 
     @PatchMapping("/{loanId}/approve")
-    public ResponseEntity<LoanResponse> approveLoan(@PathVariable UUID loanId) {
-        return ResponseEntity.ok(loanService.approveLoan(loanId));
+    public ResponseEntity<LoanResponse> approveLoan(
+            @PathVariable UUID loanId,
+            @Valid @RequestBody LoanApprovalDecisionRequest request) {
+        return ResponseEntity.ok(loanService.approveLoan(loanId, request));
     }
 
     @PatchMapping("/{loanId}/reject")
-    public ResponseEntity<LoanResponse> rejectLoan(@PathVariable UUID loanId) {
-        return ResponseEntity.ok(loanService.rejectLoan(loanId));
+    public ResponseEntity<LoanResponse> rejectLoan(
+            @PathVariable UUID loanId,
+            @Valid @RequestBody LoanApprovalDecisionRequest request) {
+        return ResponseEntity.ok(loanService.rejectLoan(loanId, request));
+    }
+
+    @GetMapping("/{loanId}/decisions")
+    public ResponseEntity<List<LoanApprovalDecisionResponse>> getApprovalDecisions(@PathVariable UUID loanId) {
+        return ResponseEntity.ok(loanService.getApprovalDecisions(loanId));
     }
 
     @PostMapping("/{loanId}/disburse")
