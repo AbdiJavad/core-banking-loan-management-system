@@ -3,13 +3,19 @@ package com.banksepah.corebanking.service;
 import com.banksepah.corebanking.domain.Account;
 import com.banksepah.corebanking.domain.Customer;
 import com.banksepah.corebanking.domain.Loan;
+import com.banksepah.corebanking.domain.LoanApprovalDecision;
+import com.banksepah.corebanking.domain.LoanApprovalDecision.DecisionAction;
+import com.banksepah.corebanking.domain.LoanApprovalDecision.DecisionRole;
 import com.banksepah.corebanking.domain.LoanInstallment;
 import com.banksepah.corebanking.domain.LoanRiskAssessment.SystemRecommendation;
 import com.banksepah.corebanking.dto.loan.CreateLoanRequest;
+import com.banksepah.corebanking.dto.loan.LoanApprovalDecisionRequest;
+import com.banksepah.corebanking.dto.loan.LoanApprovalDecisionResponse;
 import com.banksepah.corebanking.dto.loan.LoanInstallmentResponse;
 import com.banksepah.corebanking.dto.loan.LoanResponse;
 import com.banksepah.corebanking.repository.AccountRepository;
 import com.banksepah.corebanking.repository.CustomerRepository;
+import com.banksepah.corebanking.repository.LoanApprovalDecisionRepository;
 import com.banksepah.corebanking.repository.LoanInstallmentRepository;
 import com.banksepah.corebanking.repository.LoanRepository;
 import com.banksepah.corebanking.repository.LoanRiskAssessmentRepository;
@@ -34,6 +40,7 @@ public class LoanService {
     private final CustomerRepository customerRepository;
     private final AccountRepository accountRepository;
     private final LoanRiskAssessmentRepository riskAssessmentRepository;
+    private final LoanApprovalDecisionRepository approvalDecisionRepository;
 
     @Transactional
     public LoanResponse applyLoan(CreateLoanRequest request) {
@@ -65,7 +72,7 @@ public class LoanService {
     }
 
     @Transactional
-    public LoanResponse approveLoan(UUID loanId) {
+    public LoanResponse approveLoan(UUID loanId, LoanApprovalDecisionRequest request) {
         Loan loan = getLoanForUpdate(loanId);
         requireStatus(loan, Loan.LoanStatus.PENDING);
 
@@ -79,17 +86,49 @@ public class LoanService {
                     "Latest risk assessment recommends rejection: " + loanId);
         }
 
+        if (assessment.getSystemRecommendation() == SystemRecommendation.MANUAL_REVIEW
+                && request.role() == DecisionRole.LOAN_OFFICER) {
+            throw new IllegalStateException(
+                    "Manual review loans cannot be approved by LOAN_OFFICER. Requires RISK_MANAGER or higher authority.");
+        }
+
         loan.setStatus(Loan.LoanStatus.APPROVED);
-        return LoanResponse.fromEntity(loanRepository.save(loan));
+        Loan updated = loanRepository.save(loan);
+
+        LoanApprovalDecision decision = LoanApprovalDecision.builder()
+                .loan(updated)
+                .decisionAction(DecisionAction.APPROVE)
+                .decisionRole(request.role())
+                .decidedBy(request.decidedBy())
+                .decisionNotes(request.decisionNotes())
+                .build();
+        approvalDecisionRepository.save(decision);
+
+        return LoanResponse.fromEntity(updated);
     }
 
     @Transactional
-    public LoanResponse rejectLoan(UUID loanId) {
+    public LoanResponse rejectLoan(UUID loanId, LoanApprovalDecisionRequest request) {
         Loan loan = getLoanForUpdate(loanId);
         requireStatus(loan, Loan.LoanStatus.PENDING);
 
+        if (request.decisionNotes() == null || request.decisionNotes().trim().isEmpty()) {
+            throw new IllegalArgumentException("Decision notes are required when rejecting a loan");
+        }
+
         loan.setStatus(Loan.LoanStatus.REJECTED);
-        return LoanResponse.fromEntity(loanRepository.save(loan));
+        Loan updated = loanRepository.save(loan);
+
+        LoanApprovalDecision decision = LoanApprovalDecision.builder()
+                .loan(updated)
+                .decisionAction(DecisionAction.REJECT)
+                .decisionRole(request.role())
+                .decidedBy(request.decidedBy())
+                .decisionNotes(request.decisionNotes())
+                .build();
+        approvalDecisionRepository.save(decision);
+
+        return LoanResponse.fromEntity(updated);
     }
 
     @Transactional
@@ -132,6 +171,14 @@ public class LoanService {
                 .toList();
     }
 
+    @Transactional(readOnly = true)
+    public List<LoanApprovalDecisionResponse> getApprovalDecisions(UUID loanId) {
+        return approvalDecisionRepository.findByLoanIdOrderByCreatedAtDesc(loanId)
+                .stream()
+                .map(LoanApprovalDecisionResponse::fromEntity)
+                .toList();
+    }
+
     private Loan getLoanForUpdate(UUID loanId) {
         return loanRepository.findByIdForUpdate(loanId)
                 .orElseThrow(() -> new IllegalArgumentException("Loan not found with id: " + loanId));
@@ -149,50 +196,39 @@ public class LoanService {
         BigDecimal annualRate = loan.getInterestRate();
         int termMonths = loan.getTermMonths();
 
-        MathContext mc = MathContext.DECIMAL128;
-        BigDecimal monthlyRate = annualRate
-                .divide(BigDecimal.valueOf(100), mc)
-                .divide(BigDecimal.valueOf(12), mc);
+        BigDecimal monthlyRate = annualRate.divide(BigDecimal.valueOf(1200), 10, RoundingMode.HALF_UP);
 
-        BigDecimal emi;
-        if (monthlyRate.compareTo(BigDecimal.ZERO) == 0) {
-            emi = principal.divide(BigDecimal.valueOf(termMonths), 2, RoundingMode.HALF_EVEN);
-        } else {
-            BigDecimal onePlusRToN = monthlyRate.add(BigDecimal.ONE).pow(termMonths, mc);
-            BigDecimal numerator = principal.multiply(monthlyRate, mc).multiply(onePlusRToN, mc);
-            BigDecimal denominator = onePlusRToN.subtract(BigDecimal.ONE, mc);
-            emi = numerator.divide(denominator, 2, RoundingMode.HALF_EVEN);
-        }
+        BigDecimal onePlusRPowerN = monthlyRate.add(BigDecimal.ONE).pow(termMonths, MathContext.DECIMAL64);
+        BigDecimal numerator = principal.multiply(monthlyRate).multiply(onePlusRPowerN);
+        BigDecimal denominator = onePlusRPowerN.subtract(BigDecimal.ONE);
+        BigDecimal monthlyInstallment = numerator.divide(denominator, 2, RoundingMode.HALF_UP);
 
-        List<LoanInstallment> installments = new ArrayList<>();
+        List<LoanInstallment> installments = new ArrayList<>(termMonths);
         BigDecimal remainingPrincipal = principal;
-        LocalDate startDate = LocalDate.now();
+        LocalDate firstDueDate = LocalDate.now().plusMonths(1);
 
         for (int i = 1; i <= termMonths; i++) {
-            BigDecimal interestPortion = remainingPrincipal.multiply(monthlyRate).setScale(2, RoundingMode.HALF_EVEN);
+            BigDecimal interestPortion = remainingPrincipal.multiply(monthlyRate).setScale(2, RoundingMode.HALF_UP);
             BigDecimal principalPortion;
 
             if (i == termMonths) {
                 principalPortion = remainingPrincipal;
+                monthlyInstallment = principalPortion.add(interestPortion);
             } else {
-                principalPortion = emi.subtract(interestPortion).setScale(2, RoundingMode.HALF_EVEN);
+                principalPortion = monthlyInstallment.subtract(interestPortion);
             }
 
-            BigDecimal totalAmount = principalPortion.add(interestPortion);
             remainingPrincipal = remainingPrincipal.subtract(principalPortion);
 
-            LoanInstallment installment = LoanInstallment.builder()
+            installments.add(LoanInstallment.builder()
                     .loan(loan)
                     .installmentNumber(i)
-                    .dueDate(startDate.plusMonths(i))
+                    .dueDate(firstDueDate.plusMonths(i - 1))
                     .principalAmount(principalPortion)
                     .interestAmount(interestPortion)
-                    .totalAmount(totalAmount)
-                    .paidAmount(BigDecimal.ZERO)
-                    .status(LoanInstallment.InstallmentStatus.PENDING)
-                    .build();
-
-            installments.add(installment);
+                    .totalAmount(monthlyInstallment)
+                    .penaltyAmount(BigDecimal.ZERO)
+                    .build());
         }
 
         return installments;
