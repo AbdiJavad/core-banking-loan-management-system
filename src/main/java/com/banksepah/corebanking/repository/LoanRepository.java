@@ -16,6 +16,10 @@ import java.util.UUID;
 public interface LoanRepository extends JpaRepository<Loan, UUID> {
     List<Loan> findByCustomerId(UUID customerId);
 
+    List<Loan> findByCustomerIdAndStatus(UUID customerId, Loan.LoanStatus status);
+
+    boolean existsByCustomerIdAndStatus(UUID customerId, Loan.LoanStatus status);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT l FROM Loan l WHERE l.id = :loanId")
     Optional<Loan> findByIdForUpdate(@Param("loanId") UUID loanId);

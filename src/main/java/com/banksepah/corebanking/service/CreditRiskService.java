@@ -3,12 +3,15 @@ package com.banksepah.corebanking.service;
 import com.banksepah.corebanking.domain.Customer;
 import com.banksepah.corebanking.domain.CustomerCreditProfile;
 import com.banksepah.corebanking.domain.Loan;
+import com.banksepah.corebanking.domain.LoanInstallment;
 import com.banksepah.corebanking.domain.LoanRiskAssessment;
 import com.banksepah.corebanking.dto.risk.CreditProfileRequest;
 import com.banksepah.corebanking.dto.risk.CreditProfileResponse;
+import com.banksepah.corebanking.dto.risk.CustomerCreditSummaryResponse;
 import com.banksepah.corebanking.dto.risk.RiskAssessmentResponse;
 import com.banksepah.corebanking.repository.CustomerCreditProfileRepository;
 import com.banksepah.corebanking.repository.CustomerRepository;
+import com.banksepah.corebanking.repository.LoanInstallmentRepository;
 import com.banksepah.corebanking.repository.LoanRepository;
 import com.banksepah.corebanking.repository.LoanRiskAssessmentRepository;
 import lombok.RequiredArgsConstructor;
@@ -18,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.math.MathContext;
 import java.math.RoundingMode;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 
@@ -29,6 +33,7 @@ public class CreditRiskService {
     private final LoanRiskAssessmentRepository riskAssessmentRepository;
     private final CustomerRepository customerRepository;
     private final LoanRepository loanRepository;
+    private final LoanInstallmentRepository loanInstallmentRepository;
 
     @Transactional
     public CreditProfileResponse createOrUpdateProfile(CreditProfileRequest request) {
@@ -56,6 +61,77 @@ public class CreditRiskService {
         CustomerCreditProfile profile = creditProfileRepository.findByCustomerId(customerId)
                 .orElseThrow(() -> new IllegalArgumentException("Credit profile not found for customer: " + customerId));
         return CreditProfileResponse.fromEntity(profile);
+    }
+
+    @Transactional
+    public CreditProfileResponse syncAndRefreshCreditProfile(UUID customerId) {
+        CustomerCreditProfile profile = creditProfileRepository.findByCustomerId(customerId)
+                .orElseThrow(() -> new IllegalArgumentException("Credit profile not found for customer: " + customerId));
+
+        List<Loan> activeLoans = loanRepository.findByCustomerIdAndStatus(customerId, Loan.LoanStatus.ACTIVE);
+        BigDecimal totalActiveMonthlyInstallments = activeLoans.stream()
+                .map(loan -> calculateEmi(loan.getPrincipalAmount(), loan.getInterestRate(), loan.getTermMonths()))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        boolean hasDefaultedLoan = loanRepository.existsByCustomerIdAndStatus(customerId, Loan.LoanStatus.DEFAULTED);
+        long overdueCount = loanInstallmentRepository.countByCustomerIdAndStatus(customerId, LoanInstallment.InstallmentStatus.OVERDUE);
+
+        profile.setExistingDebtObligations(totalActiveMonthlyInstallments);
+        profile.setHasActiveDefault(hasDefaultedLoan || overdueCount > 0);
+
+        CustomerCreditProfile updated = creditProfileRepository.save(profile);
+        return CreditProfileResponse.fromEntity(updated);
+    }
+
+    @Transactional(readOnly = true)
+    public CustomerCreditSummaryResponse getCustomerCreditSummary(UUID customerId) {
+        CustomerCreditProfile profile = creditProfileRepository.findByCustomerId(customerId)
+                .orElseThrow(() -> new IllegalArgumentException("Credit profile not found for customer: " + customerId));
+
+        List<Loan> activeLoans = loanRepository.findByCustomerIdAndStatus(customerId, Loan.LoanStatus.ACTIVE);
+        BigDecimal totalOutstanding = activeLoans.stream()
+                .map(Loan::getPrincipalAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        BigDecimal totalMonthlyObligations = activeLoans.stream()
+                .map(loan -> calculateEmi(loan.getPrincipalAmount(), loan.getInterestRate(), loan.getTermMonths()))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        long overdueCount = loanInstallmentRepository.countByCustomerIdAndStatus(customerId, LoanInstallment.InstallmentStatus.OVERDUE);
+
+        BigDecimal dti;
+        if (profile.getMonthlyIncome().compareTo(BigDecimal.ZERO) == 0) {
+            dti = BigDecimal.valueOf(100.00);
+        } else {
+            dti = totalMonthlyObligations.multiply(BigDecimal.valueOf(100))
+                    .divide(profile.getMonthlyIncome(), 2, RoundingMode.HALF_EVEN);
+        }
+
+        String riskTier;
+        if (Boolean.TRUE.equals(profile.getHasActiveDefault()) || overdueCount > 0 || dti.compareTo(BigDecimal.valueOf(50.00)) > 0) {
+            riskTier = "CRITICAL / HIGH RISK";
+        } else if (profile.getCreditScore() >= 720 && dti.compareTo(BigDecimal.valueOf(35.00)) <= 0) {
+            riskTier = "PRIME / LOW RISK";
+        } else if (profile.getCreditScore() >= 620 && dti.compareTo(BigDecimal.valueOf(45.00)) <= 0) {
+            riskTier = "NEAR PRIME / MEDIUM RISK";
+        } else {
+            riskTier = "SUBPRIME / HIGH RISK";
+        }
+
+        return new CustomerCreditSummaryResponse(
+                customerId,
+                profile.getCreditScore(),
+                profile.getMonthlyIncome(),
+                profile.getExistingDebtObligations(),
+                dti,
+                profile.getHasActiveDefault(),
+                activeLoans.size(),
+                totalOutstanding,
+                totalMonthlyObligations,
+                overdueCount,
+                riskTier,
+                LocalDateTime.now()
+        );
     }
 
     @Transactional

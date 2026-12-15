@@ -17,6 +17,8 @@ public interface LoanInstallmentRepository extends JpaRepository<LoanInstallment
 
     List<LoanInstallment> findByLoanIdOrderByInstallmentNumberAsc(UUID loanId);
 
+    List<LoanInstallment> findByLoanId(UUID loanId);
+
     Optional<LoanInstallment> findByLoanIdAndInstallmentNumber(UUID loanId, Integer installmentNumber);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
@@ -28,4 +30,7 @@ public interface LoanInstallmentRepository extends JpaRepository<LoanInstallment
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT li FROM LoanInstallment li WHERE li.id = :id")
     Optional<LoanInstallment> findByIdForUpdate(@Param("id") UUID id);
+
+    @Query("SELECT count(li) FROM LoanInstallment li WHERE li.loan.customer.id = :customerId AND li.status = :status")
+    long countByCustomerIdAndStatus(@Param("customerId") UUID customerId, @Param("status") LoanInstallment.InstallmentStatus status);
 }
