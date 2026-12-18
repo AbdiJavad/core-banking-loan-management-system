@@ -100,7 +100,6 @@ public class LoanPaymentService {
 
         String reference = "PAY-LN-" + loan.getId().toString().substring(0, 6).toUpperCase() + "-" + System.currentTimeMillis();
 
-        // ثبت سند دوطرفه حسابداری در LedgerService (DEBIT از حساب مبدأ و CREDIT به حساب تسهیلات)
         UUID creditAccountId = loan.getAccount() != null ? loan.getAccount().getId() : sourceAccount.getId();
         List<LedgerService.LedgerEntryRequest> entries = List.of(
                 new LedgerService.LedgerEntryRequest(sourceAccount.getId(), paymentAmount, "DEBIT"),
@@ -135,6 +134,16 @@ public class LoanPaymentService {
     @Transactional(readOnly = true)
     public List<RepaymentResponse> getLoanRepayments(UUID loanId) {
         return repaymentRepository.findByLoanIdOrderByPaidAtDesc(loanId).stream()
+                .map(RepaymentResponse::fromEntity)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<RepaymentResponse> getInstallmentRepayments(UUID loanId, Integer installmentNumber) {
+        LoanInstallment installment = installmentRepository.findByLoanIdAndInstallmentNumber(loanId, installmentNumber)
+                .orElseThrow(() -> new IllegalArgumentException("Installment #" + installmentNumber + " not found for loan: " + loanId));
+
+        return repaymentRepository.findByInstallmentIdOrderByPaidAtDesc(installment.getId()).stream()
                 .map(RepaymentResponse::fromEntity)
                 .toList();
     }

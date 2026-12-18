@@ -33,4 +33,12 @@ public class LoanPaymentController {
         List<RepaymentResponse> responses = loanPaymentService.getLoanRepayments(loanId);
         return ResponseEntity.ok(responses);
     }
+
+    @GetMapping("/{loanId}/installments/{installmentNumber}/repayments")
+    public ResponseEntity<List<RepaymentResponse>> getInstallmentRepayments(
+            @PathVariable UUID loanId,
+            @PathVariable Integer installmentNumber) {
+        List<RepaymentResponse> responses = loanPaymentService.getInstallmentRepayments(loanId, installmentNumber);
+        return ResponseEntity.ok(responses);
+    }
 }
